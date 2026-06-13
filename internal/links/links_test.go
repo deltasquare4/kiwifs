@@ -21,6 +21,59 @@ func TestExtractAndUnique(t *testing.T) {
 	}
 }
 
+func TestExtractSkipsFencedCodeBlocks(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+		want  []string
+	}{
+		{
+			"backtick fence",
+			"before [[keep]]\n```\n[[skip]]\n```\nafter [[also-keep]]\n",
+			[]string{"keep", "also-keep"},
+		},
+		{
+			"tilde fence",
+			"before [[keep]]\n~~~\n[[skip]]\n~~~\nafter [[also-keep]]\n",
+			[]string{"keep", "also-keep"},
+		},
+		{
+			"language-tagged fence",
+			"```toml\n[[routes]]\n```\noutside [[real-link]]\n",
+			[]string{"real-link"},
+		},
+		{
+			"only fenced content, no outside links",
+			"```\n[[one]]\n[[two]]\n```\n",
+			nil,
+		},
+		{
+			"no fences passes through",
+			"[[a]] and [[b]]\n",
+			[]string{"a", "b"},
+		},
+		{
+			"inline code skipped",
+			"see `[[not-a-link]]` but [[real]] is\n",
+			[]string{"real"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Extract([]byte(tc.input))
+			if tc.want == nil {
+				if len(got) != 0 {
+					t.Fatalf("expected nil, got %v", got)
+				}
+				return
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestResolveWikiLinksToMarkdown(t *testing.T) {
 	resolver := func(target string) string {
 		m := map[string]string{

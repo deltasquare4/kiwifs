@@ -52,12 +52,11 @@ type Linker interface {
 }
 
 // wikiLinkRe matches [[target]] or [[target|label]]. Target may contain any
-// character except ] and |. We deliberately keep this simple — wiki links
-// inside fenced code blocks or inline code are still captured, which is
-// usually what authors want (code-block [[x]] is quite rare in practice).
+// character except ] and |.
 var wikiLinkRe = regexp.MustCompile(`!?\[\[([^\]|]+)(?:\|[^\]]+)?\]\]`)
 
-// Extract pulls [[target]] entries out of a markdown body. Targets are
+// Extract pulls [[target]] entries out of a markdown body. Wikilinks inside
+// fenced code blocks (```, ~~~) and inline code (`) are skipped. Targets are
 // returned verbatim (trimmed of surrounding whitespace) in order of
 // appearance, with duplicates preserved so callers can derive a weight if
 // they want one. Most callers should de-dupe with Unique().
@@ -65,13 +64,65 @@ func Extract(content []byte) []string {
 	if len(content) == 0 {
 		return nil
 	}
-	matches := wikiLinkRe.FindAllSubmatch(content, -1)
+
+	lines := strings.Split(string(content), "\n")
+	var out []string
+	inFencedBlock := false
+	fencePrefix := ""
+
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+
+		if !inFencedBlock {
+			if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+				inFencedBlock = true
+				fencePrefix = trimmed[:3]
+				continue
+			}
+		} else {
+			if strings.HasPrefix(trimmed, fencePrefix) &&
+				len(strings.Trim(trimmed, fencePrefix[:1])) == 0 {
+				inFencedBlock = false
+			}
+			continue
+		}
+
+		out = append(out, extractLinksOutsideInlineCode(line)...)
+	}
+
+	return out
+}
+
+// extractLinksOutsideInlineCode extracts wiki link targets from a single
+// line, skipping segments that are inside backtick-delimited inline code.
+func extractLinksOutsideInlineCode(line string) []string {
+	var targets []string
+	rest := line
+	for {
+		idx := strings.Index(rest, "`")
+		if idx < 0 {
+			targets = append(targets, extractTargets(rest)...)
+			break
+		}
+		targets = append(targets, extractTargets(rest[:idx])...)
+		rest = rest[idx:]
+		end := strings.Index(rest[1:], "`")
+		if end < 0 {
+			break
+		}
+		rest = rest[end+2:]
+	}
+	return targets
+}
+
+func extractTargets(s string) []string {
+	matches := wikiLinkRe.FindAllStringSubmatch(s, -1)
 	if len(matches) == 0 {
 		return nil
 	}
 	out := make([]string, 0, len(matches))
 	for _, m := range matches {
-		t := strings.TrimSpace(string(m[1]))
+		t := strings.TrimSpace(m[1])
 		if t == "" {
 			continue
 		}
